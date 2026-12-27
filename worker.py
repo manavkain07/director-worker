@@ -13,7 +13,6 @@ supabase: Client = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABAS
 GCP_PLACES_KEY = os.environ["GCP_PLACES_KEY"]
 PLACES_SEARCH_URL = "".join(["https://", "places.", "googleapis.", "com/v1/places:searchText"])
 
-# Enterprise SKU mask (excludes places.reviews to save 14% per 1,000 calls)
 FIELD_MASK = (
     "places.id,places.displayName,places.formattedAddress,places.location,"
     "places.nationalPhoneNumber,places.websiteUri,places.rating,"
@@ -22,7 +21,10 @@ FIELD_MASK = (
 )
 
 EMAIL_REGEX = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
-JUNK_DOMAINS = {"sentry.io", "wixpress.com", "example.com", "domain.com", "email.com", "squarespace.com", "wordpress.com", "godaddy.com", "schema.org"}
+JUNK_DOMAINS = {
+    "sentry.io", "wixpress.com", "example.com", "domain.com",
+    "email.com", "squarespace.com", "wordpress.com", "godaddy.com", "schema.org"
+}
 mx_cache = {}
 
 def safe_db(fn, retries=4):
@@ -30,7 +32,8 @@ def safe_db(fn, retries=4):
         try:
             return fn()
         except Exception:
-            if i == retries - 1: raise
+            if i == retries - 1:
+                raise
             time.sleep(2 * (i + 1))
 
 def check_and_increment_quota() -> bool:
@@ -57,9 +60,11 @@ def slugify(text: str) -> str:
     return re.sub(r"[\s_-]+", "-", text).strip("-")
 
 def parse_us_address(addr: str):
-    if not addr: return None, None, None
+    if not addr:
+        return None, None, None
     parts = [p.strip() for p in addr.split(",")]
-    if len(parts) < 3: return None, None, None
+    if len(parts) < 3:
+        return None, None, None
     sz = parts[-2].split()
     return parts[-3], (sz[0] if sz else None), (sz[1] if len(sz) > 1 else None)
 
@@ -74,9 +79,14 @@ def run_places_discovery(max_seeds=40):
                 print("[QUOTA LOCK] Monthly Places API limit reached. Halting Places calls ($0 safety lock).")
                 return saved
 
-            headers = {"Content-Type": "application/json", "X-Goog-Api-Key": GCP_PLACES_KEY, "X-Goog-FieldMask": FIELD_MASK}
+            headers = {
+                "Content-Type": "application/json",
+                "X-Goog-Api-Key": GCP_PLACES_KEY,
+                "X-Goog-FieldMask": FIELD_MASK
+            }
             payload = {"textQuery": query, "languageCode": "en", "regionCode": "US", "pageSize": 20}
-            if page_token: payload["pageToken"] = page_token
+            if page_token:
+                payload["pageToken"] = page_token
 
             resp = requests.post(PLACES_SEARCH_URL, headers=headers, json=payload, timeout=25)
             if resp.status_code != 200:
@@ -86,23 +96,39 @@ def run_places_discovery(max_seeds=40):
             data = resp.json()
             rows = []
             for p in data.get("places", []):
-                if p.get("businessStatus") == "CLOSED_PERMANENTLY": continue
-                pid, name = p.get("id"), (p.get("displayName") or {}).get("text", "").strip()
-                if not pid or not name: continue
+                if p.get("businessStatus") == "CLOSED_PERMANENTLY":
+                    continue
+                pid = p.get("id")
+                name = (p.get("displayName") or {}).get("text", "").strip()
+                if not pid or not name:
+                    continue
                 addr = p.get("formattedAddress", "")
                 city, state, zip_c = parse_us_address(addr)
                 loc = p.get("location") or {}
+                slug_parts = "-".join([x for x in [slugify(name), slugify(city or ""), slugify(state or ""), pid[-6:].lower()] if x])
+
                 rows.append({
-                    "place_id": pid, "niche": seed["niche"], "region": "US", "business_name": name,
-                    "address": addr, "city": city, "state": state, "zip_code": zip_c,
-                    "lat": loc.get("latitude"), "lng": loc.get("longitude"),
-                    "phone": p.get("nationalPhoneNumber"), "website": p.get("websiteUri"),
-                    "rating": p.get("rating"), "review_count": p.get("userRatingCount"),
-                    "google_maps_url": p.get("googleMapsUri"), "business_status": p.get("businessStatus", "OPERATIONAL"),
+                    "place_id": pid,
+                    "niche": seed["niche"],
+                    "region": "US",
+                    "business_name": name,
+                    "address": addr,
+                    "city": city,
+                    "state": state,
+                    "zip_code": zip_c,
+                    "lat": loc.get("latitude"),
+                    "lng": loc.get("longitude"),
+                    "phone": p.get("nationalPhoneNumber"),
+                    "website": p.get("websiteUri"),
+                    "rating": p.get("rating"),
+                    "review_count": p.get("userRatingCount"),
+                    "google_maps_url": p.get("googleMapsUri"),
+                    "business_status": p.get("businessStatus", "OPERATIONAL"),
                     "opening_hours": (p.get("regularOpeningHours") or {}).get("weekdayDescriptions", []),
                     "types": p.get("types", []),
-                    "slug": f"{slugify(f'{name}-{city or \"\"}-{state or \"\"}')}-{pid[-6:].lower()}",
-                    "enrichment_status": "discovered", "updated_at": datetime.now(timezone.utc).isoformat()
+                    "slug": slug_parts,
+                    "enrichment_status": "discovered",
+                    "updated_at": datetime.now(timezone.utc).isoformat()
                 })
             if rows:
                 safe_db(lambda r=rows: supabase.table("local_leads").upsert(r, on_conflict="place_id").execute())
@@ -118,15 +144,18 @@ def run_places_discovery(max_seeds=40):
 
 def has_mx(domain: str) -> bool:
     if domain not in mx_cache:
-        try: mx_cache[domain] = len(dns.resolver.resolve(domain, "MX", lifetime=3)) > 0
-        except Exception: mx_cache[domain] = False
+        try:
+            mx_cache[domain] = len(dns.resolver.resolve(domain, "MX", lifetime=3)) > 0
+        except Exception:
+            mx_cache[domain] = False
     return mx_cache[domain]
 
 def enrich_one(lead: dict):
     url = lead.get("website")
     if not url:
         return lead["place_id"], [], {}, {"has_website": False}, 40
-    if not url.startswith("http"): url = "https://" + url
+    if not url.startswith("http"):
+        url = "https://" + url
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     emails, socials, flags = set(), {}, {"has_website": True, "https": url.startswith("https://"), "has_schema": False}
     pages = [url]
@@ -134,14 +163,18 @@ def enrich_one(lead: dict):
         resp = requests.get(url, headers=headers, timeout=8)
         if resp.status_code == 200:
             soup = BeautifulSoup(resp.text, "html.parser")
-            if soup.find("script", type="application/ld+json"): flags["has_schema"] = True
+            if soup.find("script", type="application/ld+json"):
+                flags["has_schema"] = True
             for a in soup.find_all("a", href=True):
-                href, low = a["href"].strip(), a["href"].strip().lower()
+                href = a["href"].strip()
+                low = href.lower()
                 if any(k in low for k in ["contact", "about"]):
                     full = urljoin(url, href)
-                    if urlparse(full).netloc == urlparse(url).netloc and full not in pages: pages.append(full)
+                    if urlparse(full).netloc == urlparse(url).netloc and full not in pages:
+                        pages.append(full)
                 for s in ("facebook", "instagram", "linkedin", "youtube"):
-                    if f"{s}.com/" in low and "sharer" not in low: socials[s] = href
+                    if f"{s}.com/" in low and "sharer" not in low:
+                        socials[s] = href
             for p_url in pages[:3]:
                 try:
                     r = resp if p_url == url else requests.get(p_url, headers=headers, timeout=6)
@@ -150,7 +183,8 @@ def enrich_one(lead: dict):
                         dom = em.split("@")[-1]
                         if dom not in JUNK_DOMAINS and not em.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".css", ".js")) and has_mx(dom):
                             emails.add(em)
-                except Exception: continue
+                except Exception:
+                    continue
     except Exception as e:
         flags["error"] = str(e)[:80]
 
@@ -160,12 +194,16 @@ def enrich_one(lead: dict):
 def run_web_enrichment(max_sites=600):
     for _ in range(max_sites // 150):
         leads = safe_db(lambda: supabase.table("local_leads").select("place_id,website,review_count").eq("region", "US").eq("enrichment_status", "discovered").limit(150).execute()).data or []
-        if not leads: break
+        if not leads:
+            break
         with ThreadPoolExecutor(max_workers=12) as ex:
             results = [f.result() for f in as_completed([ex.submit(enrich_one, l) for l in leads])]
         for pid, emails, socials, flags, score in results:
             safe_db(lambda p=pid, e=emails, s=socials, fl=flags, sc=score: supabase.table("local_leads").update({
-                "emails": e, "socials": s, "audit_data": fl, "audit_score": sc,
+                "emails": e,
+                "socials": s,
+                "audit_data": fl,
+                "audit_score": sc,
                 "enrichment_status": "enriched" if e else "enriched_no_email",
                 "updated_at": datetime.now(timezone.utc).isoformat()
             }).eq("place_id", p).execute())
