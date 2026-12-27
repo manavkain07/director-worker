@@ -92,6 +92,7 @@ def run_places_discovery(max_seeds=40):
                 addr = p.get("formattedAddress", "")
                 city, state, zip_c = parse_us_address(addr)
                 loc = p.get("location") or {}
+                slug_source = f"{name}-{city or ''}-{state or ''}"
                 rows.append({
                     "place_id": pid, "niche": seed["niche"], "region": "US", "business_name": name,
                     "address": addr, "city": city, "state": state, "zip_code": zip_c,
@@ -101,7 +102,7 @@ def run_places_discovery(max_seeds=40):
                     "google_maps_url": p.get("googleMapsUri"), "business_status": p.get("businessStatus", "OPERATIONAL"),
                     "opening_hours": (p.get("regularOpeningHours") or {}).get("weekdayDescriptions", []),
                     "types": p.get("types", []),
-                    "slug": f"{slugify(f'{name}-{city or \"\"}-{state or \"\"}')}-{pid[-6:].lower()}",
+                    "slug": f"{slugify(slug_source)}-{pid[-6:].lower()}",
                     "enrichment_status": "discovered", "updated_at": datetime.now(timezone.utc).isoformat()
                 })
             if rows:
